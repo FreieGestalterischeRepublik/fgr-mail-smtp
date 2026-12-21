@@ -12,6 +12,11 @@ class FGR_SMTP_Settings {
         add_action( $notice_hook,  [ $this, 'show_notices' ] );
     }
 
+    // Einstellungen gelten auf Multisite netzwerkweit, deshalb dort nur für Netzwerk-Admins
+    private static function can_manage(): bool {
+        return current_user_can( is_multisite() ? 'manage_network_options' : 'manage_options' );
+    }
+
     public function add_menu(): void {
         add_submenu_page(
             'fgr-plugins',
@@ -25,15 +30,18 @@ class FGR_SMTP_Settings {
 
     // Einstellungen speichern
     public function handle_save(): void {
-        if ( ! isset( $_POST['fgr_smtp_save'] ) ) return;
+        if ( ! isset( $_POST['fgr_smtp_save'] ) || ! self::can_manage() ) return;
         check_admin_referer( 'fgr_smtp_save', 'fgr_smtp_nonce' );
 
-        $mode = sanitize_key( $_POST['mailer_mode'] ?? 'smtp' );
+        // WordPress versieht $_POST mit Backslashes – ohne wp_unslash() landen sie bei " ' \ im Passwort
+        $in = wp_unslash( $_POST );
+
+        $mode = sanitize_key( $in['mailer_mode'] ?? 'smtp' );
         if ( ! in_array( $mode, [ 'phpmailer', 'smtp', 'ms365' ], true ) ) {
             $mode = 'smtp';
         }
 
-        $enc = sanitize_key( $_POST['encryption'] ?? 'tls' );
+        $enc = sanitize_key( $in['encryption'] ?? 'tls' );
         if ( ! in_array( $enc, [ 'none', 'ssl', 'tls' ], true ) ) {
             $enc = 'tls';
         }
@@ -41,19 +49,19 @@ class FGR_SMTP_Settings {
         $existing = fgr_smtp_get_option();
 
         // SMTP-Passwort nur überschreiben wenn ein neues eingegeben wurde
-        $new_pass   = $_POST['password'] ?? '';
+        $new_pass   = $in['password'] ?? '';
         $saved_pass = ( '' !== $new_pass )
             ? fgr_smtp_encrypt( $new_pass )
             : ( $existing['password'] ?? '' );
 
         // MS365 Client Secret nur überschreiben wenn ein neues eingegeben wurde
-        $new_secret        = $_POST['ms365_secret'] ?? '';
+        $new_secret        = $in['ms365_secret'] ?? '';
         $saved_ms365_secret = ( '' !== $new_secret )
             ? fgr_smtp_encrypt( $new_secret )
             : ( $existing['ms365_secret'] ?? '' );
 
-        $new_tenant = sanitize_text_field( $_POST['ms365_tenant'] ?? '' );
-        $new_app_id = sanitize_text_field( $_POST['ms365_app_id'] ?? '' );
+        $new_tenant = sanitize_text_field( $in['ms365_tenant'] ?? '' );
+        $new_app_id = sanitize_text_field( $in['ms365_app_id'] ?? '' );
 
         // Gecachten Access-Token löschen wenn sich MS365-Zugangsdaten geändert haben
         if (
@@ -66,13 +74,13 @@ class FGR_SMTP_Settings {
 
         fgr_smtp_update_option( [
             'mailer_mode'  => $mode,
-            'host'         => sanitize_text_field( $_POST['host'] ?? '' ),
-            'port'         => absint( $_POST['port'] ?? 587 ),
+            'host'         => sanitize_text_field( $in['host'] ?? '' ),
+            'port'         => absint( $in['port'] ?? 587 ),
             'encryption'   => $enc,
-            'username'     => sanitize_text_field( $_POST['username'] ?? '' ),
+            'username'     => sanitize_text_field( $in['username'] ?? '' ),
             'password'     => $saved_pass,
-            'from_email'   => fgr_smtp_sanitize_email( $_POST['from_email'] ?? '' ),
-            'from_name'    => sanitize_text_field( $_POST['from_name'] ?? '' ),
+            'from_email'   => fgr_smtp_sanitize_email( $in['from_email'] ?? '' ),
+            'from_name'    => sanitize_text_field( $in['from_name'] ?? '' ),
             'ms365_tenant' => $new_tenant,
             'ms365_app_id' => $new_app_id,
             'ms365_secret' => $saved_ms365_secret,
@@ -85,7 +93,7 @@ class FGR_SMTP_Settings {
 
     // Testmail verschicken
     public function handle_test_mail(): void {
-        if ( ! isset( $_POST['fgr_smtp_test'] ) ) return;
+        if ( ! isset( $_POST['fgr_smtp_test'] ) || ! self::can_manage() ) return;
         check_admin_referer( 'fgr_smtp_test', 'fgr_smtp_test_nonce' );
 
         $rl_key = 'fgr_smtp_test_rl_' . get_current_user_id();
@@ -154,7 +162,7 @@ class FGR_SMTP_Settings {
 
     // Einstellungsseite rendern
     public function render_page(): void {
-        if ( ! current_user_can( 'manage_options' ) ) return;
+        if ( ! self::can_manage() ) return;
 
         $opt      = fgr_smtp_get_option();
         $enc      = $opt['encryption'] ?? 'tls';
